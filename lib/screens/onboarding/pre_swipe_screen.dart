@@ -634,7 +634,11 @@ class _PreSwipeScreenState extends State<PreSwipeScreen> {
         children: [
           IconButton(
             icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.black, size: 20),
-            onPressed: () {},
+            onPressed: () {
+              if (Navigator.canPop(context)) {
+                Navigator.pop(context);
+              }
+            },
           ),
           const Text(
             'Plan your trip',

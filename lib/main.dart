@@ -3,12 +3,13 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
-import 'screens/ride/parent_notifications_screen.dart';
-import 'services/notification_service.dart';
 
 // Internal Imports
 import 'firebase_options.dart';
-import 'screens/onboarding/pre_swipe_screen.dart';
+import 'screens/auth/auth_screen.dart';
+import 'screens/home/home_screen.dart';
+import 'screens/ride/parent_notifications_screen.dart';
+import 'services/notification_service.dart';
 
 // ── MAIN APP ──────────────────────────────────────────────
 void main() async {
@@ -55,92 +56,8 @@ class TeenCabsApp extends StatelessWidget {
   }
 }
 
-class _AuthRouter extends StatefulWidget {
+class _AuthRouter extends StatelessWidget {
   const _AuthRouter();
-
-  @override
-  State<_AuthRouter> createState() => _AuthRouterState();
-}
-
-class _AuthRouterState extends State<_AuthRouter> {
-  bool _isAutoLoggingIn = false;
-  bool _bypassAuth = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _checkAndAutoLogin();
-  }
-
-  Future<void> _checkAndAutoLogin() async {
-    if (FirebaseAuth.instance.currentUser != null) return;
-    if (_isAutoLoggingIn) return;
-
-    setState(() {
-      _isAutoLoggingIn = true;
-    });
-
-    try {
-      // 1. Try signing in with default teen credentials
-      await FirebaseAuth.instance.signInWithEmailAndPassword(
-        email: 'teen@teencabs.com',
-        password: 'password123',
-      );
-      debugPrint("Auto-logged in with default credentials");
-    } catch (e) {
-      debugPrint("Default email sign-in failed, trying to create new account: $e");
-      try {
-        // 2. Try registering the default teen account
-        await FirebaseAuth.instance.createUserWithEmailAndPassword(
-          email: 'teen@teencabs.com',
-          password: 'password123',
-        );
-        final user = FirebaseAuth.instance.currentUser;
-        if (user != null) {
-          await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
-            'uid': user.uid,
-            'role': 'teen',
-            'guardianId': 'mock_parent_user',
-            'onboardingCompleted': false,
-            'createdAt': FieldValue.serverTimestamp(),
-            'updatedAt': FieldValue.serverTimestamp(),
-          }, SetOptions(merge: true));
-        }
-        debugPrint("Successfully registered and logged in default account");
-      } catch (e2) {
-        debugPrint("User creation failed, trying anonymous sign-in: $e2");
-        try {
-          // 3. Try anonymous sign-in as fallback
-          await FirebaseAuth.instance.signInAnonymously();
-          final user = FirebaseAuth.instance.currentUser;
-          if (user != null) {
-            await FirebaseFirestore.instance.collection('users').doc(user.uid).set({
-              'uid': user.uid,
-              'role': 'teen',
-              'guardianId': 'mock_parent_user',
-              'onboardingCompleted': false,
-              'createdAt': FieldValue.serverTimestamp(),
-              'updatedAt': FieldValue.serverTimestamp(),
-            }, SetOptions(merge: true));
-          }
-          debugPrint("Logged in anonymously");
-        } catch (e3) {
-          debugPrint("All auto-login methods failed, bypassing authentication: $e3");
-          if (mounted) {
-            setState(() {
-              _bypassAuth = true;
-            });
-          }
-        }
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _isAutoLoggingIn = false;
-        });
-      }
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -148,24 +65,23 @@ class _AuthRouterState extends State<_AuthRouter> {
       stream: FirebaseAuth.instance.authStateChanges(),
       builder: (context, authSnap) {
         if (authSnap.connectionState == ConnectionState.waiting) {
-          return const Scaffold(body: Center(child: CircularProgressIndicator()));
-        }
-
-        if (_isAutoLoggingIn) {
           return const Scaffold(
+            backgroundColor: Color(0xFF003019),
             body: Center(
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   CircularProgressIndicator(
-                    valueColor: AlwaysStoppedAnimation<Color>(Color(0xFF024425)),
+                    valueColor: AlwaysStoppedAnimation<Color>(Color(0xFFE1B878)),
                   ),
                   SizedBox(height: 16),
                   Text(
-                    'Setting up secure session...',
+                    'Loading Teen Cabs...',
                     style: TextStyle(
-                      color: Color(0xFF024425),
+                      color: Color(0xFFE1B878),
+                      fontSize: 13,
                       fontWeight: FontWeight.w600,
+                      letterSpacing: 0.3,
                     ),
                   ),
                 ],
@@ -174,35 +90,44 @@ class _AuthRouterState extends State<_AuthRouter> {
           );
         }
 
-        // If not logged in and not currently signing in, and we are not bypassing, trigger auto login
-        if (!authSnap.hasData && !_bypassAuth) {
-          WidgetsBinding.instance.addPostFrameCallback((_) {
-            _checkAndAutoLogin();
-          });
-          return const Scaffold(body: Center(child: CircularProgressIndicator()));
+        // If not logged in -> Display AuthScreen as the front screen
+        if (!authSnap.hasData || authSnap.data == null) {
+          return const AuthScreen();
         }
 
-        // If logged in or bypassed -> Fetch user document from Firestore to decide role
-        final uid = authSnap.data?.uid ?? 'mock_teen_user';
+        // If logged in -> Fetch user document from Firestore to decide role
+        final uid = authSnap.data!.uid;
         return FutureBuilder<DocumentSnapshot>(
           future: FirebaseFirestore.instance.collection('users').doc(uid).get(),
           builder: (context, userSnap) {
             if (userSnap.connectionState == ConnectionState.waiting) {
-              return const Scaffold(body: Center(child: CircularProgressIndicator()));
+              return const Scaffold(
+                backgroundColor: Color(0xFF003019),
+                body: Center(
+                  child: CircularProgressIndicator(
+                    valueColor: AlwaysStoppedAnimation<Color>(Color(0xFFE1B878)),
+                  ),
+                ),
+              );
             }
+
             if (userSnap.hasData && userSnap.data!.exists) {
               final data = userSnap.data!.data() as Map<String, dynamic>?;
               final role = data?['role'] ?? 'teen';
               if (role == 'parent') {
                 return FcmTokenRegistrar(
                   uid: uid,
+                  isParent: true,
                   child: ParentNotificationsScreen(parentId: uid),
                 );
               }
             }
+
+            // Default to Teen Home Screen
             return FcmTokenRegistrar(
               uid: uid,
-              child: const PreSwipeScreen(),
+              isParent: false,
+              child: const HomeScreen(),
             );
           },
         );
@@ -211,15 +136,16 @@ class _AuthRouterState extends State<_AuthRouter> {
   }
 }
 
-
 class FcmTokenRegistrar extends StatefulWidget {
   final String uid;
   final Widget child;
+  final bool isParent;
 
   const FcmTokenRegistrar({
     super.key,
     required this.uid,
     required this.child,
+    this.isParent = false,
   });
 
   @override
@@ -239,11 +165,6 @@ class _FcmTokenRegistrarState extends State<FcmTokenRegistrar> {
     if (oldWidget.uid != widget.uid) {
       _registerToken();
     }
-  }
-
-  @override
-  void dispose() {
-    super.dispose();
   }
 
   Future<void> _registerToken() async {
@@ -269,5 +190,112 @@ class _FcmTokenRegistrarState extends State<FcmTokenRegistrar> {
   }
 
   @override
-  Widget build(BuildContext context) => widget.child;
+  Widget build(BuildContext context) {
+    if (!widget.isParent) {
+      return widget.child;
+    }
+
+    final topPadding = MediaQuery.of(context).padding.top;
+    return Stack(
+      children: [
+        widget.child,
+        // Floating sign-out pill for Parent view
+        Positioned(
+          top: topPadding + 8,
+          right: 60,
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: () async {
+                final confirm = await showDialog<bool>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    title: const Row(
+                      children: [
+                        Icon(Icons.logout_rounded, color: Color(0xFF024425), size: 22),
+                        SizedBox(width: 8),
+                        Text(
+                          'Sign Out',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF024425),
+                            fontSize: 18,
+                          ),
+                        ),
+                      ],
+                    ),
+                    content: const Text(
+                      'Are you sure you want to sign out from Teen Cabs?',
+                      style: TextStyle(fontSize: 13.5, color: Colors.black87),
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: const Text(
+                          'Cancel',
+                          style: TextStyle(color: Colors.grey, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF024425),
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        onPressed: () => Navigator.pop(ctx, true),
+                        child: const Text(
+                          'Sign Out',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+                if (confirm == true) {
+                  await FirebaseAuth.instance.signOut();
+                }
+              },
+              borderRadius: BorderRadius.circular(20),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF024425),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: const Color(0xFFE1B878), width: 1),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.15),
+                      blurRadius: 4,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.logout_rounded, size: 12, color: Color(0xFFE1B878)),
+                    SizedBox(width: 4),
+                    Text(
+                      'Sign Out',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        color: Colors.white,
+                        letterSpacing: 0.2,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }
